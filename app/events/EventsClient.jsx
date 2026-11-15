@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import styles from './events.module.css';
 import BookingSection from './BookingSection';
 
@@ -20,22 +20,53 @@ const VENUES = [
   },
 ];
 
-const SAMPLE_EVENTS = [];
-
 export default function EventsClient() {
+  const [events, setEvents] = useState([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [eventsError, setEventsError] = useState('');
   const [search, setSearch] = useState('');
   const [venue, setVenue] = useState('All');
   const [category, setCategory] = useState('All');
   const [activeVenue, setActiveVenue] = useState(null);
   const [bookingRequest, setBookingRequest] = useState(null);
 
-  const events = useMemo(() => SAMPLE_EVENTS.filter((event) => {
-    const matchesSearch = event.title.toLowerCase().includes(search.toLowerCase());
+  const loadEvents = useCallback(async () => {
+    setEventsLoading(true);
+    setEventsError('');
+
+    try {
+      const response = await fetch('/api/events', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Could not load upcoming events.');
+      }
+
+      setEvents(result.events);
+    } catch (error) {
+      setEventsError(
+        error instanceof Error ? error.message : 'Could not load upcoming events.'
+      );
+    } finally {
+      setEventsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadEvents();
+    const intervalId = window.setInterval(loadEvents, 30000);
+    return () => window.clearInterval(intervalId);
+  }, [loadEvents]);
+
+  const filteredEvents = useMemo(() => events.filter((event) => {
+    const query = search.toLowerCase();
+    const matchesSearch =
+      event.title.toLowerCase().includes(query) ||
+      event.venue.toLowerCase().includes(query);
     const matchesVenue = venue === 'All' || event.venue === venue;
     const matchesCategory = category === 'All' || event.category === category;
 
     return matchesSearch && matchesVenue && matchesCategory;
-  }), [search, venue, category]);
+  }), [events, search, venue, category]);
 
   return (
     <main className={styles.page}>
@@ -127,13 +158,29 @@ export default function EventsClient() {
         </div>
 
         <div className={styles.eventGrid}>
-          {events.length === 0 ? (
+          {eventsLoading && events.length === 0 ? (
+            <div className={styles.empty} role="status">
+              <p>Loading upcoming events…</p>
+            </div>
+          ) : eventsError ? (
+            <div className={styles.empty} role="alert">
+              <h2>Events couldn’t be loaded</h2>
+              <p>{eventsError}</p>
+              <button type="button" className={styles.retryButton} onClick={loadEvents}>
+                Try again
+              </button>
+            </div>
+          ) : filteredEvents.length === 0 ? (
             <div className={styles.empty}>
-              <h2>Events coming soon</h2>
-              <p>Upcoming community events will appear here.</p>
+              <h2>{events.length === 0 ? 'Events coming soon' : 'No matching events'}</h2>
+              <p>
+                {events.length === 0
+                  ? 'Approved upcoming venue bookings will appear here.'
+                  : 'Try changing your search or filters.'}
+              </p>
             </div>
           ) : (
-            events.map((event) => (
+            filteredEvents.map((event) => (
               <article className={styles.eventCard} key={event.id}>
                 <p>{event.category}</p>
                 <h2>{event.title}</h2>

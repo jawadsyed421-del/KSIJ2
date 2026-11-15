@@ -14,6 +14,63 @@
   margin-bottom: 28px;
 }
 
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.loginPanel {
+  width: min(100%, 460px);
+  margin: 8vh auto;
+  padding: clamp(24px, 5vw, 42px);
+  border: 1px solid #e8e5da;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.loginPanel h1 {
+  margin: 0;
+  color: #102b1d;
+  font-family: Georgia, serif;
+  font-size: clamp(28px, 4vw, 38px);
+  font-weight: 500;
+}
+
+.loginForm {
+  display: grid;
+  gap: 18px;
+  margin-top: 26px;
+}
+
+.loginForm label {
+  display: grid;
+  gap: 8px;
+  color: #26392d;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.loginForm input {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #dedfd5;
+  border-radius: 4px;
+  background: #fff;
+  color: #17251c;
+  font: inherit;
+}
+
+.errorMessage {
+  padding: 13px 15px;
+  border: 1px solid #edc8c4;
+  border-radius: 5px;
+  background: #fff4f2;
+  color: #9c322b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .eyebrow {
   margin: 0 0 9px;
   color: #a47b35;
@@ -124,6 +181,12 @@
   font-size: 13px;
 }
 
+.panelTools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .filter {
   min-width: 150px;
   padding: 10px 12px;
@@ -219,6 +282,13 @@
 
 .viewButton:hover {
   background: #edf4ee;
+}
+
+.viewButton:disabled,
+.rejectButton:disabled,
+.approveButton:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .empty {
@@ -355,6 +425,11 @@
     align-items: flex-start;
   }
 
+  .headerActions {
+    align-items: flex-end;
+    flex-direction: column;
+  }
+
   .adminLabel {
     padding: 8px;
     font-size: 9px;
@@ -384,6 +459,10 @@
   }
 
   .filter {
+    width: 100%;
+  }
+
+  .panelTools {
     width: 100%;
   }
 

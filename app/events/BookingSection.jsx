@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getSupabaseBrowserClient } from '../../lib/supabase';
 
 const RATES = {
   'Aaram Baug': {
@@ -38,6 +39,12 @@ export default function BookingSection({ bookingRequest }) {
   const [slot, setSlot] = useState('');
   const [extraHours, setExtraHours] = useState(0);
   const [memberConfirmed, setMemberConfirmed] = useState(false);
+  const [applicantName, setApplicantName] = useState('');
+  const [applicantEmail, setApplicantEmail] = useState('');
+  const [applicantPhone, setApplicantPhone] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionMessage, setSubmissionMessage] = useState('');
+  const [submitted, setSubmitted] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const [tourZoom, setTourZoom] = useState(1);
 
@@ -90,6 +97,45 @@ export default function BookingSection({ bookingRequest }) {
     setFacility(value);
     setService('Food Packet');
     setAc(false);
+    setExtraHours(0);
+  }
+
+  async function submitBooking(event) {
+    event.preventDefault();
+    setSubmissionMessage('');
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      setSubmissionMessage('Online booking is not configured yet. Please contact the Jamaat Office.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { error } = await supabase.from('venue_bookings').insert({
+        applicant_name: applicantName.trim(),
+        applicant_email: applicantEmail.trim(),
+        applicant_phone: applicantPhone.trim(),
+        venue,
+        facility,
+        arrangement: service,
+        air_conditioning: ac && acAllowed,
+        additional_ac_hours: extraHours,
+        booking_date: date,
+        preferred_time: slot,
+      });
+
+      if (error) {
+        setSubmissionMessage(`Could not submit your booking request: ${error.message}`);
+      } else {
+        setSubmitted(true);
+        setSubmissionMessage('Your booking request has been submitted. The Jamaat Office will confirm availability.');
+      }
+    } catch {
+      setSubmissionMessage('Could not connect to Supabase. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   // Desktop mouse drag controls
@@ -240,7 +286,11 @@ export default function BookingSection({ bookingRequest }) {
             <select
               style={controlStyle}
               value={ac ? 'yes' : 'no'}
-              onChange={(e) => setAc(e.target.value === 'yes')}
+              onChange={(e) => {
+                const enabled = e.target.value === 'yes';
+                setAc(enabled);
+                if (!enabled) setExtraHours(0);
+              }}
               disabled={!acAllowed}
             >
               <option value="no">Without AC</option>
@@ -371,6 +421,59 @@ export default function BookingSection({ bookingRequest }) {
             borderRadius: 14,
           }}
         >
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))',
+              gap: 16,
+              marginBottom: 20,
+            }}
+          >
+            <label style={fieldStyle}>
+              Full name
+              <input
+                style={controlStyle}
+                type="text"
+                autoComplete="name"
+                minLength={2}
+                maxLength={120}
+                required
+                value={applicantName}
+                onChange={(event) => setApplicantName(event.target.value)}
+              />
+            </label>
+
+            <label style={fieldStyle}>
+              Email
+              <input
+                style={controlStyle}
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                required
+                value={applicantEmail}
+                onChange={(event) => setApplicantEmail(event.target.value)}
+              />
+            </label>
+
+            <label style={fieldStyle}>
+              Phone
+              <input
+                style={controlStyle}
+                type="tel"
+                autoComplete="tel"
+                minLength={7}
+                maxLength={20}
+                pattern="[0-9+() .-]{7,20}"
+                title="Enter a phone number using digits and common phone punctuation."
+                required
+                value={applicantPhone}
+                onChange={(event) => setApplicantPhone(event.target.value)}
+              />
+            </label>
+          </div>
+
+          <form onSubmit={submitBooking}>
           <label
             style={{
               display: 'flex',
@@ -405,25 +508,31 @@ export default function BookingSection({ bookingRequest }) {
           </p>
 
           <button
-            type="button"
-            disabled={!memberConfirmed || !date || !slot}
+            type="submit"
+            disabled={!memberConfirmed || !date || !slot || submitting || submitted}
             style={{
               ...buttonStyle,
-              opacity: !memberConfirmed || !date || !slot ? 0.5 : 1,
+              opacity: !memberConfirmed || !date || !slot || submitting || submitted ? 0.5 : 1,
               cursor:
-                !memberConfirmed || !date || !slot
+                !memberConfirmed || !date || !slot || submitting || submitted
                   ? 'not-allowed'
                   : 'default',
             }}
           >
-            Booking request - Coming soon
+            {submitting ? 'Submitting request…' : submitted ? 'Request submitted' : 'Submit booking request'}
           </button>
 
+          {submissionMessage && (
+            <p role={submitted ? 'status' : 'alert'} style={{ color: submitted ? '#267243' : '#a33e35', fontSize: 13 }}>
+              {submissionMessage}
+            </p>
+          )}
+
           <small style={{ display: 'block', marginTop: 9, color: '#777' }}>
-            This is currently a price estimator, not a confirmed reservation.
-            Online submission will be enabled after the availability and
-            booking system is connected.
+            Submitting sends your contact details and request to the Jamaat Office.
+            This is a request only, not a confirmed reservation.
           </small>
+          </form>
         </div>
       </div>
 
