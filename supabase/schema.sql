@@ -1,115 +1,107 @@
-CREATE TABLE public.venue_bookings (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  applicant_name text NOT NULL CHECK (char_length(applicant_name) BETWEEN 2 AND 120),
-  applicant_email text NOT NULL CHECK (
-    char_length(applicant_email) BETWEEN 3 AND 254
-    AND applicant_email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
-  ),
-  applicant_phone text NOT NULL CHECK (
-    char_length(applicant_phone) BETWEEN 7 AND 20
-    AND applicant_phone ~ '^[0-9+() .-]{7,20}$'
-  ),
+-- KSIJ Mumbai: member accounts, venue bookings, payments and notifications.
+-- Run this whole file once in the Supabase SQL Editor (Dashboard -> SQL Editor -> New query).
+-- It is safe to run again: tables and indexes are only created if missing.
+--
+-- Only the Next.js server talks to these tables, using the service-role key.
+-- Row-level security is enabled with no policies, so the public anon key
+-- cannot read or write anything (password hashes and contact details stay private).
+
+-- ---------------------------------------------------------------- members
+CREATE TABLE IF NOT EXISTS public.members (
+  id uuid PRIMARY KEY,
+  name text NOT NULL CHECK (char_length(name) BETWEEN 2 AND 120),
+  email text NOT NULL CHECK (char_length(email) BETWEEN 3 AND 254),
+  phone text NOT NULL CHECK (char_length(phone) BETWEEN 7 AND 20),
+  password_hash text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS members_email_key ON public.members (lower(email));
+
+-- ---------------------------------------------------------------- bookings
+CREATE TABLE IF NOT EXISTS public.bookings (
+  id uuid PRIMARY KEY,
+  reference text NOT NULL UNIQUE,
+  user_id uuid NOT NULL REFERENCES public.members (id) ON DELETE RESTRICT,
+  applicant_name text NOT NULL,
+  applicant_email text NOT NULL,
   venue text NOT NULL CHECK (venue IN ('Aaram Baug', 'Jannatul Hussain')),
   facility text NOT NULL,
   arrangement text NOT NULL CHECK (arrangement IN ('Food Packet', 'Niyaz Serving')),
+  event_type text NOT NULL,
+  event_title text NOT NULL CHECK (char_length(event_title) BETWEEN 3 AND 120),
+  description text NOT NULL DEFAULT '',
+  host_name text NOT NULL,
+  contact_phone text NOT NULL,
+  expected_guests integer CHECK (expected_guests IS NULL OR expected_guests BETWEEN 1 AND 5000),
+  date date NOT NULL,
+  slot_id text NOT NULL,
+  start_time text NOT NULL,
+  end_time text NOT NULL,
+  slot_label text NOT NULL,
   air_conditioning boolean NOT NULL DEFAULT false,
-  additional_ac_hours smallint NOT NULL DEFAULT 0 CHECK (additional_ac_hours IN (0, 1)),
-  booking_date date NOT NULL,
-  preferred_time text NOT NULL,
-  estimated_amount integer NOT NULL DEFAULT 0 CHECK (estimated_amount >= 0),
+  extra_hours smallint NOT NULL DEFAULT 0 CHECK (extra_hours IN (0, 1)),
+  estimated_amount integer NOT NULL CHECK (estimated_amount >= 0),
   status text NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Approved', 'Rejected')),
-  CHECK (
-    (venue = 'Aaram Baug' AND facility IN ('Gents - Masjid & Shahen', 'Gents & Ladies Hall'))
-    OR (venue = 'Jannatul Hussain' AND facility IN ('Gents Hall', 'Gents & Ladies Hall'))
-  ),
-  CHECK (
-    venue <> 'Jannatul Hussain'
-    OR facility <> 'Gents & Ladies Hall'
-    OR air_conditioning = false
-  ),
-  CHECK (
-    additional_ac_hours = 0
-    OR (venue = 'Aaram Baug' AND air_conditioning = true)
-  )
+  admin_note text NOT NULL DEFAULT '',
+  decided_by text,
+  decided_at timestamptz,
+  payment_status text NOT NULL DEFAULT 'Unpaid' CHECK (payment_status IN ('Unpaid', 'Partially paid', 'Paid')),
+  amount_paid integer NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE OR REPLACE FUNCTION public.set_venue_booking_estimate()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-DECLARE
-  base_amount integer;
-  cleaning_amount integer := 0;
-BEGIN
-  IF NEW.venue = 'Aaram Baug' THEN
-    IF NEW.facility = 'Gents - Masjid & Shahen' AND NEW.arrangement = 'Food Packet' THEN
-      base_amount := CASE WHEN NEW.air_conditioning THEN 2000 ELSE 1000 END;
-    ELSIF NEW.facility = 'Gents - Masjid & Shahen' AND NEW.arrangement = 'Niyaz Serving' THEN
-      base_amount := CASE WHEN NEW.air_conditioning THEN 4000 ELSE 3000 END;
-    ELSIF NEW.facility = 'Gents & Ladies Hall' AND NEW.arrangement = 'Food Packet' THEN
-      base_amount := CASE WHEN NEW.air_conditioning THEN 6000 ELSE 5500 END;
-    ELSE
-      base_amount := CASE WHEN NEW.air_conditioning THEN 7500 ELSE 6500 END;
-      cleaning_amount := 500;
-    END IF;
-  ELSIF NEW.facility = 'Gents Hall' AND NEW.arrangement = 'Food Packet' THEN
-    base_amount := CASE WHEN NEW.air_conditioning THEN 2000 ELSE 750 END;
-  ELSIF NEW.facility = 'Gents Hall' AND NEW.arrangement = 'Niyaz Serving' THEN
-    base_amount := CASE WHEN NEW.air_conditioning THEN 3000 ELSE 1500 END;
-  ELSIF NEW.arrangement = 'Food Packet' THEN
-    base_amount := CASE WHEN NEW.air_conditioning THEN 4000 ELSE 1500 END;
-  ELSE
-    base_amount := CASE WHEN NEW.air_conditioning THEN 5000 ELSE 3000 END;
-  END IF;
+-- A venue can have only one approved event per date and time slot.
+-- This holds even if two admins approve clashing requests at the same moment.
+CREATE UNIQUE INDEX IF NOT EXISTS bookings_one_approved_per_slot
+  ON public.bookings (venue, date, slot_id)
+  WHERE status = 'Approved';
 
-  NEW.estimated_amount := base_amount + cleaning_amount + (NEW.additional_ac_hours * 500);
-  RETURN NEW;
-END;
-$$;
+CREATE INDEX IF NOT EXISTS bookings_user_idx ON public.bookings (user_id);
+CREATE INDEX IF NOT EXISTS bookings_venue_date_idx ON public.bookings (venue, date);
 
-CREATE TRIGGER set_venue_booking_estimate
-BEFORE INSERT OR UPDATE OF venue, facility, arrangement, air_conditioning, additional_ac_hours
-ON public.venue_bookings
-FOR EACH ROW
-EXECUTE FUNCTION public.set_venue_booking_estimate();
+-- ---------------------------------------------------------------- transactions (Hadiya payments)
+CREATE TABLE IF NOT EXISTS public.transactions (
+  id uuid PRIMARY KEY,
+  booking_id uuid NOT NULL REFERENCES public.bookings (id) ON DELETE RESTRICT,
+  booking_reference text NOT NULL,
+  venue text NOT NULL,
+  event_title text NOT NULL,
+  payer_name text NOT NULL,
+  amount integer NOT NULL CHECK (amount > 0),
+  method text NOT NULL CHECK (method IN ('Cash', 'UPI', 'Bank transfer', 'Cheque')),
+  reference text NOT NULL DEFAULT '',
+  received_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 
-CREATE INDEX venue_bookings_created_at_idx
-ON public.venue_bookings (created_at DESC);
+CREATE INDEX IF NOT EXISTS transactions_booking_idx ON public.transactions (booking_id);
 
-ALTER TABLE public.venue_bookings ENABLE ROW LEVEL SECURITY;
+-- ---------------------------------------------------------------- notifications
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id uuid PRIMARY KEY,
+  audience text NOT NULL CHECK (audience IN ('user', 'venue', 'super')),
+  user_id uuid REFERENCES public.members (id) ON DELETE CASCADE,
+  venue text,
+  booking_id uuid REFERENCES public.bookings (id) ON DELETE CASCADE,
+  title text NOT NULL,
+  message text NOT NULL,
+  read boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 
-REVOKE ALL ON public.venue_bookings FROM PUBLIC, anon, authenticated;
-GRANT SELECT, UPDATE ON public.venue_bookings TO authenticated;
-GRANT INSERT (
-  applicant_name,
-  applicant_email,
-  applicant_phone,
-  venue,
-  facility,
-  arrangement,
-  air_conditioning,
-  additional_ac_hours,
-  booking_date,
-  preferred_time
-) ON public.venue_bookings TO anon, authenticated;
+CREATE INDEX IF NOT EXISTS notifications_created_idx ON public.notifications (created_at DESC);
 
-CREATE POLICY "Anyone can submit a pending venue request"
-ON public.venue_bookings
-FOR INSERT
-TO anon, authenticated
-WITH CHECK (status = 'Pending');
+-- ---------------------------------------------------------------- lock down
+ALTER TABLE public.members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bookings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Administrators can view venue requests"
-ON public.venue_bookings
-FOR SELECT
-TO authenticated
-USING ((auth.jwt() -> 'app_metadata' ->> 'is_admin') = 'true');
+REVOKE ALL ON public.members, public.bookings, public.transactions, public.notifications FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.members, public.bookings, public.transactions, public.notifications TO service_role;
 
-CREATE POLICY "Administrators can update venue requests"
-ON public.venue_bookings
-FOR UPDATE
-TO authenticated
-USING ((auth.jwt() -> 'app_metadata' ->> 'is_admin') = 'true')
-WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'is_admin') = 'true');
+-- The old public booking table from the first version of the site is no longer used.
+-- Once you no longer need its rows, you can remove it with:
+--   DROP TABLE IF EXISTS public.venue_bookings;

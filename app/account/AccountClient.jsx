@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import styles from '../portal.module.css';
 import { api, safeNextPath } from '../../lib/client';
+import { PHONE_PATTERN } from '../../lib/validation';
 
 export default function AccountClient() {
   const [mode, setMode] = useState('login');
@@ -76,7 +77,7 @@ export default function AccountClient() {
               </label>
               <label>
                 Phone
-                <input type="tel" autoComplete="tel" required pattern="[0-9+() .-]{7,20}" title="Digits and common phone punctuation only" value={form.phone} onChange={update('phone')} />
+                <input type="tel" autoComplete="tel" required maxLength={20} pattern={PHONE_PATTERN} title="Enter at least 7 digits. Spaces and common phone punctuation are allowed." value={form.phone} onChange={update('phone')} />
               </label>
             </>
           )}

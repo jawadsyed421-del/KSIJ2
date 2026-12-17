@@ -1,5 +1,6 @@
 import { HttpError, readDb } from '../../../lib/db';
-import { ISO_DATE, availabilityFor } from '../../../lib/bookings';
+import { availabilityFor } from '../../../lib/bookings';
+import { isCalendarDate } from '../../../lib/validation';
 import { RATES, TIME_SLOTS } from '../../../lib/venues';
 import { handle, json } from '../../../lib/api';
 
@@ -11,7 +12,7 @@ export const GET = handle(async (request) => {
   const { searchParams } = new URL(request.url);
   const venue = searchParams.get('venue');
   const date = searchParams.get('date');
-  if (!RATES[venue] || !ISO_DATE.test(date || '')) throw new HttpError(400, 'Choose a venue and date.');
+  if (!Object.hasOwn(RATES, venue) || !isCalendarDate(date)) throw new HttpError(400, 'Choose a valid venue and date.');
 
   const db = await readDb();
   const taken = availabilityFor(db, venue, date);

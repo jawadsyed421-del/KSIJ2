@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { EVENT_TYPES, RATES, TIME_SLOTS, calculateEstimate, formatDate, isAcAllowed, money } from '../../lib/venues';
 import { api } from '../../lib/client';
+import { PHONE_PATTERN } from '../../lib/validation';
 
 function localToday() {
   const now = new Date();
@@ -534,8 +535,9 @@ export default function BookingSection({ bookingRequest, user, onBooked }) {
                 type="tel"
                 autoComplete="tel"
                 required
-                pattern="[0-9+() .-]{7,20}"
-                title="Enter a phone number using digits and common phone punctuation."
+                maxLength={20}
+                pattern={PHONE_PATTERN}
+                title="Enter at least 7 digits. Spaces and common phone punctuation are allowed."
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
               />

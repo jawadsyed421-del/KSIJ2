@@ -22,7 +22,13 @@ Open `http://localhost:3000`.
 
 `ADMIN_SESSION_SECRET` (32+ random characters) signs the member and admin session cookies.
 
-**Pilot data store:** bookings, members, notifications and transactions are kept in `data/ksij-db.json` on the server (git-ignored). This is fine for local testing and a single always-on server, but not for serverless hosting such as Vercel, where files are not kept. Move the store to Supabase (or another database) before deploying there; all data access goes through `lib/db.js`.
+## Supabase deployment
+
+1. Run `supabase/schema.sql` in the project's Supabase SQL Editor. It creates the members, bookings, notifications and transactions tables and grants access to the server's `service_role`.
+2. Set `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `ADMIN_SESSION_SECRET` in Vercel's Production environment. Set the admin credentials from `.env.example` for the booking approval workflow. Keep the service-role key and session secret server-only.
+3. Deploy the production branch. Verify registration, sign-in and booking submission, then confirm the new member and booking rows in Supabase. Approved upcoming bookings appear under **Upcoming Events**.
+
+Vercel requires Supabase. Local development can use `KSIJ_DATA_STORE=file` to write to the git-ignored `data/ksij-db.json` file. Records already in the local JSON file stay there until explicitly migrated.
 
 ## Pages
 
