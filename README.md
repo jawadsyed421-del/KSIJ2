@@ -11,25 +11,27 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-## Venue bookings and admin access
+## Venue bookings, accounts and admin access
 
-Venue requests use Supabase. The `/admin` login uses a fixed server-side credential and does not use Supabase Auth. To configure the project:
+**Flow:** a member registers / signs in (`/account`), picks a venue, date and a free 2-hour slot on `/events`, describes the event (Majlis, Mehfil, …) and submits. The venue manager gets a notification on their dashboard and approves or rejects. On approval the member's dashboard (`/dashboard`) shows the event as registered with the Hadiya to pay the venue manager; the slot then shows as **Already booked** for everyone else, other pending requests for that slot are automatically declined, and the event appears under **Upcoming Events**. The venue manager records the payment when it is received (online payment is not integrated yet).
 
-1. Copy `.env.example` to `.env.local`. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` from the Supabase project settings.
-2. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to the fixed credentials for `/admin`. Set `ADMIN_SESSION_SECRET` to a private random value with at least 32 characters. These variables are server-only; do not add a `NEXT_PUBLIC_` prefix.
-3. Set `SUPABASE_SERVICE_ROLE_KEY` to the project's service-role key. It is used only by the protected server API to read and update bookings. Never expose it in browser code or commit it.
-4. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor. It creates the bookings table, calculates estimates in the database, and applies row-level security so the public can submit requests but cannot read them.
-5. Restart the dev server after changing environment variables. Configure the same server-only secrets in the production host before deploying.
+**Admins** (configured in `.env.local`, see `.env.example`):
 
-Admin sign-in uses a signed, HTTP-only session cookie. The venue form collects the applicant's name, email, phone, requested venue and facility, date/time, and requirements. New requests are saved as **Pending** and are visible only through the protected admin API. Admins can review contact details and approve or reject requests. Approved upcoming bookings appear in the public events list without applicant contact details; the list refreshes automatically. A submitted request is not a confirmed reservation.
+- Main KSIJ admin – `/admin`. Sees every venue, all events, collections, transactions and members, and can edit any booking or reverse a decision.
+- Aaram Baug venue manager – `/admin/arambag`. Sees and decides only Aaram Baug requests and records their payments.
 
-The previously shared admin password should be considered exposed. Set a new private `ADMIN_PASSWORD` before exposing this site to other users. `.env.local` is ignored by Git.
+`ADMIN_SESSION_SECRET` (32+ random characters) signs the member and admin session cookies.
+
+**Pilot data store:** bookings, members, notifications and transactions are kept in `data/ksij-db.json` on the server (git-ignored). This is fine for local testing and a single always-on server, but not for serverless hosting such as Vercel, where files are not kept. Move the store to Supabase (or another database) before deploying there; all data access goes through `lib/db.js`.
 
 ## Pages
 
 - `/` — Home
-- `/events` — Venue details, booking estimates, and booking requests
-- `/admin` — Fixed-credential booking administration
+- `/events` — Upcoming events, venue details, slot availability and booking requests
+- `/account` — Member sign in / registration
+- `/dashboard` — Member's requests, approvals, Hadiya due and notifications
+- `/admin` — Main KSIJ admin dashboard
+- `/admin/arambag` — Aaram Baug venue manager dashboard
 - `/donate` — Donation
 - `/projects` — Projects
 - `/lifetime-membership` — Lifetime Membership

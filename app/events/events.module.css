@@ -52,7 +52,7 @@
   font-weight: 500;
 }
 
-.hero > p:last-child {
+.hero > p:not(.eyebrow) {
   margin: 16px 0 0;
   color: #D5D8D1;
   font-size: 15px;
@@ -315,4 +315,93 @@
   .mapFrame {
     height: 220px;
   }
+}
+
+/* ---------- account bar & hero actions ---------- */
+
+.accountBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 7%;
+  background: #08170F;
+}
+
+.accountBrand {
+  color: #F4F0E7;
+  font-family: 'Fraunces', serif;
+  font-size: 18px;
+  text-decoration: none;
+}
+
+.accountLinks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.accountLink {
+  color: #D5D8D1;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.accountButton {
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: #C8A34E;
+  color: #08170F;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 26px;
+}
+
+.heroButton,
+.heroButtonGhost {
+  padding: 11px 18px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.heroButton {
+  background: #C8A34E;
+  color: #08170F;
+}
+
+.heroButtonGhost {
+  border: 1px solid rgba(244, 240, 231, 0.6);
+  color: #F4F0E7;
+}
+
+/* ---------- upcoming event cards ---------- */
+
+.eventCard h2 {
+  margin: 4px 0 10px;
+}
+
+.eventCard .eventWhen {
+  margin: 0 0 8px;
+  color: #08170F;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.eventCard .eventWhere,
+.eventCard .eventHost {
+  margin: 0 0 4px;
+}
+
+.eventCard .eventDescription {
+  margin: 10px 0 0;
+  line-height: 1.6;
 }
