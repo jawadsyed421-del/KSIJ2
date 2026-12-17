@@ -1,75 +1,46 @@
-import { createClient } from "@supabase/supabase-js";
-import { hasAdminSession } from "../../../../lib/admin-auth";
+import { HttpError, mutateDb, readDb } from '../../../../lib/db';
+import { adminCanSeeVenue } from '../../../../lib/auth';
+import { decideBooking, editBooking, recordPayment } from '../../../../lib/bookings';
+import { handle, json, readJson, requireAdmin } from '../../../../lib/api';
 
-export const runtime = "nodejs";
+export const runtime = 'nodejs';
 
-function getAdminSupabaseClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceRoleKey) return null;
+export const GET = handle(async () => {
+  const admin = await requireAdmin();
+  const db = await readDb();
+  const bookings = db.bookings.filter((booking) => adminCanSeeVenue(admin, booking.venue));
+  const transactions = db.transactions.filter((tx) => adminCanSeeVenue(admin, tx.venue));
+  return json({ bookings, transactions });
+});
 
-  return createClient(url, serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
+// body: { id, action: 'approve' | 'reject' | 'payment' | 'edit', note?, payment?, changes? }
+export const PATCH = handle(async (request) => {
+  const admin = await requireAdmin();
+  const body = await readJson(request);
+
+  const booking = await mutateDb((db) => {
+    const target = db.bookings.find((item) => item.id === body.id);
+    if (!target || !adminCanSeeVenue(admin, target.venue)) throw new HttpError(404, 'Booking not found.');
+
+    switch (body.action) {
+      case 'approve':
+        decideBooking(db, admin, target, 'Approved', body.note);
+        break;
+      case 'reject':
+        decideBooking(db, admin, target, 'Rejected', body.note);
+        break;
+      case 'payment':
+        recordPayment(db, admin, target, body.payment || {});
+        break;
+      case 'edit':
+        if (admin.role !== 'super') throw new HttpError(403, 'Only the main KSIJ admin can edit booking details.');
+        editBooking(db, admin, target, body.changes || {});
+        break;
+      default:
+        throw new HttpError(400, 'Unknown action.');
+    }
+    return target;
   });
-}
 
-export async function GET() {
-  if (!await hasAdminSession()) {
-    return Response.json({ error: "Admin sign-in required." }, { status: 401 });
-  }
-
-  const supabase = getAdminSupabaseClient();
-  if (!supabase) {
-    return Response.json({ error: "Supabase server credentials are not configured." }, { status: 503 });
-  }
-
-  const { data, error } = await supabase
-    .from("venue_bookings")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    return Response.json({ error: `Could not load bookings: ${error.message}` }, { status: 502 });
-  }
-
-  return Response.json({ bookings: data });
-}
-
-export async function PATCH(request) {
-  if (!await hasAdminSession()) {
-    return Response.json({ error: "Admin sign-in required." }, { status: 401 });
-  }
-
-  const supabase = getAdminSupabaseClient();
-  if (!supabase) {
-    return Response.json({ error: "Supabase server credentials are not configured." }, { status: 503 });
-  }
-
-  let update;
-  try {
-    update = await request.json();
-  } catch {
-    return Response.json({ error: "Invalid booking update." }, { status: 400 });
-  }
-
-  if (
-    typeof update?.id !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(update.id) ||
-    !["Approved", "Rejected"].includes(update.status)
-  ) {
-    return Response.json({ error: "Invalid booking id or status." }, { status: 400 });
-  }
-
-  const { data, error } = await supabase
-    .from("venue_bookings")
-    .update({ status: update.status })
-    .eq("id", update.id)
-    .select()
-    .single();
-
-  if (error) {
-    return Response.json({ error: `Could not update booking: ${error.message}` }, { status: 502 });
-  }
-
-  return Response.json({ booking: data });
-}
+  return json({ booking });
+});

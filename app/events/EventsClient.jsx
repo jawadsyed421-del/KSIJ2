@@ -2,8 +2,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import styles from './events.module.css';
 import BookingSection from './BookingSection';
+import { EVENT_TYPES } from '../../lib/venues';
 
 const VENUES = [
   {
@@ -29,6 +31,18 @@ export default function EventsClient() {
   const [category, setCategory] = useState('All');
   const [activeVenue, setActiveVenue] = useState(null);
   const [bookingRequest, setBookingRequest] = useState(null);
+  const [user, setUser] = useState(null);
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    fetch('/api/auth/session', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((result) => {
+        setUser(result.user || null);
+        setUnread(result.unread || 0);
+      })
+      .catch(() => {});
+  }, []);
 
   const loadEvents = useCallback(async () => {
     setEventsLoading(true);
@@ -61,7 +75,8 @@ export default function EventsClient() {
     const query = search.toLowerCase();
     const matchesSearch =
       event.title.toLowerCase().includes(query) ||
-      event.venue.toLowerCase().includes(query);
+      event.venue.toLowerCase().includes(query) ||
+      (event.host || '').toLowerCase().includes(query);
     const matchesVenue = venue === 'All' || event.venue === venue;
     const matchesCategory = category === 'All' || event.category === category;
 
@@ -70,10 +85,30 @@ export default function EventsClient() {
 
   return (
     <main className={styles.page}>
+      <nav className={styles.accountBar} aria-label="Account">
+        <Link href="/" className={styles.accountBrand}>KSIJ Mumbai</Link>
+        <div className={styles.accountLinks}>
+          {user ? (
+            <Link href="/dashboard" className={styles.accountButton}>
+              My bookings{unread > 0 ? ` (${unread} new)` : ''}
+            </Link>
+          ) : (
+            <>
+              <Link href="/account?next=/events" className={styles.accountLink}>Sign in</Link>
+              <Link href="/account?mode=register&next=/events" className={styles.accountButton}>Register</Link>
+            </>
+          )}
+        </div>
+      </nav>
+
       <section className={styles.hero}>
         <p className={styles.eyebrow}>KSIJ MUMBAI</p>
         <h1>Community Events</h1>
         <p>Gather together. Celebrate faith. Strengthen our community.</p>
+        <div className={styles.heroActions}>
+          <a href="#upcoming-events" className={styles.heroButton}>See upcoming events</a>
+          <a href="#venue-booking" className={styles.heroButtonGhost}>Book a venue</a>
+        </div>
       </section>
 
       <section className={styles.content}>
@@ -111,9 +146,10 @@ export default function EventsClient() {
           </div>
         </section>
 
-        <div className={styles.eventsHeading}>
+        <div className={styles.eventsHeading} id="upcoming-events">
           <p className={styles.eyebrow}>WHAT'S HAPPENING</p>
           <h2>Upcoming Events</h2>
+          <p>Approved events at KSIJ venues – where and when they are happening.</p>
         </div>
 
         <div className={styles.filters}>
@@ -141,15 +177,7 @@ export default function EventsClient() {
             onChange={(event) => setCategory(event.target.value)}
           >
             <option value="All">All Categories</option>
-            {[
-              'Majlis',
-              'Matam',
-              'Azadari',
-              'Mehfil',
-              'Education',
-              'Charity',
-              'Community',
-            ].map((item) => (
+            {EVENT_TYPES.map((item) => (
               <option key={item} value={item}>
                 {item}
               </option>
@@ -182,17 +210,19 @@ export default function EventsClient() {
           ) : (
             filteredEvents.map((event) => (
               <article className={styles.eventCard} key={event.id}>
-                <p>{event.category}</p>
+                <p className={styles.eventCategory}>{event.category}</p>
                 <h2>{event.title}</h2>
-                <p>{event.date} | {event.time}</p>
-                <p>{event.venue}</p>
+                <p className={styles.eventWhen}>{event.date}<br />{event.time}</p>
+                <p className={styles.eventWhere}>{event.venue} · {event.facility}</p>
+                {event.host && <p className={styles.eventHost}>Hosted by {event.host}</p>}
+                {event.description && <p className={styles.eventDescription}>{event.description}</p>}
               </article>
             ))
           )}
         </div>
       </section>
 
-      <BookingSection bookingRequest={bookingRequest} />
+      <BookingSection bookingRequest={bookingRequest} user={user} onBooked={loadEvents} />
 
       {activeVenue && (
         <div

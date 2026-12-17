@@ -1,36 +1,17 @@
 
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { getSupabaseBrowserClient } from '../../lib/supabase';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { EVENT_TYPES, RATES, TIME_SLOTS, calculateEstimate, formatDate, isAcAllowed, money } from '../../lib/venues';
+import { api } from '../../lib/client';
 
-const RATES = {
-  'Aaram Baug': {
-    'Gents - Masjid & Shahen': {
-      'Food Packet': { noAc: 1000, ac: 2000 },
-      'Niyaz Serving': { noAc: 3000, ac: 4000 },
-    },
-    'Gents & Ladies Hall': {
-      'Food Packet': { noAc: 5500, ac: 6000 },
-      'Niyaz Serving': { noAc: 6500, ac: 7500 },
-    },
-  },
-  'Jannatul Hussain': {
-    'Gents Hall': {
-      'Food Packet': { noAc: 750, ac: 2000 },
-      'Niyaz Serving': { noAc: 1500, ac: 3000 },
-    },
-    'Gents & Ladies Hall': {
-      'Food Packet': { noAc: 1500, ac: 4000 },
-      'Niyaz Serving': { noAc: 3000, ac: 5000 },
-    },
-  },
-};
+function localToday() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
 
-const money = (amount) => `\u20B9${amount.toLocaleString('en-IN')}`;
-
-export default function BookingSection({ bookingRequest }) {
-  const sectionRef = useRef(null);
+export default function BookingSection({ bookingRequest, user, onBooked }) {
   const [venue, setVenue] = useState('Aaram Baug');
   const [facility, setFacility] = useState('Gents - Masjid & Shahen');
   const [service, setService] = useState('Food Packet');
@@ -39,9 +20,14 @@ export default function BookingSection({ bookingRequest }) {
   const [slot, setSlot] = useState('');
   const [extraHours, setExtraHours] = useState(0);
   const [memberConfirmed, setMemberConfirmed] = useState(false);
-  const [applicantName, setApplicantName] = useState('');
-  const [applicantEmail, setApplicantEmail] = useState('');
-  const [applicantPhone, setApplicantPhone] = useState('');
+  const [eventType, setEventType] = useState('Majlis');
+  const [eventTitle, setEventTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [hostName, setHostName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [expectedGuests, setExpectedGuests] = useState('');
+  const [availability, setAvailability] = useState(null);
+  const [availabilityError, setAvailabilityError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submissionMessage, setSubmissionMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
@@ -54,30 +40,46 @@ export default function BookingSection({ bookingRequest }) {
   const services = Object.keys(RATES[venue][facility]);
   const isJannatul = venue === 'Jannatul Hussain';
   const isLadiesHall = facility === 'Gents & Ladies Hall' && isJannatul;
-  const acAllowed = !isLadiesHall;
+  const acAllowed = isAcAllowed(venue, facility);
 
-  const base = RATES[venue][facility][service][ac && acAllowed ? 'ac' : 'noAc'];
+  const { base, cleaning, total } = calculateEstimate({
+    venue,
+    facility,
+    arrangement: service,
+    airConditioning: ac,
+    extraHours,
+  });
 
-  const cleaning =
-    venue === 'Aaram Baug' &&
-    facility === 'Gents & Ladies Hall' &&
-    service === 'Niyaz Serving'
-      ? 500
-      : 0;
+  // Prefill contact details from the signed-in account.
+  useEffect(() => {
+    if (!user) return;
+    setHostName((current) => current || user.name);
+    setContactPhone((current) => current || user.phone);
+  }, [user]);
 
-  const extension = extraHours * 500;
-  const total = base + cleaning + extension;
-
-  const slots = useMemo(() => {
-    if (isJannatul) {
-      return ['Timing to be confirmed by Jamaat Office'];
+  const loadAvailability = useCallback(async () => {
+    if (!date) {
+      setAvailability(null);
+      return;
     }
+    setAvailabilityError('');
+    try {
+      const data = await api(`/api/availability?venue=${encodeURIComponent(venue)}&date=${date}`);
+      setAvailability(data.slots);
+    } catch (error) {
+      setAvailability(null);
+      setAvailabilityError(error.message);
+    }
+  }, [venue, date]);
 
-    return [
-      'Afternoon | 12 PM - 3 PM',
-      'Evening | Maghribain Namaz - 10:30 PM',
-    ];
-  }, [isJannatul]);
+  useEffect(() => {
+    loadAvailability();
+  }, [loadAvailability]);
+
+  // If the chosen slot gets booked by someone else, clear it.
+  useEffect(() => {
+    if (slot && availability?.find((item) => item.id === slot)?.status === 'booked') setSlot('');
+  }, [availability, slot]);
 
   function changeVenue(value) {
     setVenue(value);
@@ -103,39 +105,51 @@ export default function BookingSection({ bookingRequest }) {
   async function submitBooking(event) {
     event.preventDefault();
     setSubmissionMessage('');
-
-    const supabase = getSupabaseBrowserClient();
-    if (!supabase) {
-      setSubmissionMessage('Online booking is not configured yet. Please contact the Jamaat Office.');
+    if (!user) {
+      setSubmissionMessage('Please sign in or register to submit your request.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const { error } = await supabase.from('venue_bookings').insert({
-        applicant_name: applicantName.trim(),
-        applicant_email: applicantEmail.trim(),
-        applicant_phone: applicantPhone.trim(),
-        venue,
-        facility,
-        arrangement: service,
-        air_conditioning: ac && acAllowed,
-        additional_ac_hours: extraHours,
-        booking_date: date,
-        preferred_time: slot,
+      const { booking } = await api('/api/bookings', {
+        method: 'POST',
+        body: {
+          venue,
+          facility,
+          arrangement: service,
+          airConditioning: ac && acAllowed,
+          extraHours,
+          date,
+          slotId: slot,
+          eventType,
+          eventTitle,
+          description,
+          hostName,
+          contactPhone,
+          expectedGuests,
+        },
       });
-
-      if (error) {
-        setSubmissionMessage(`Could not submit your booking request: ${error.message}`);
-      } else {
-        setSubmitted(true);
-        setSubmissionMessage('Your booking request has been submitted. The Jamaat Office will confirm availability.');
-      }
-    } catch {
-      setSubmissionMessage('Could not connect to Supabase. Please try again.');
+      setSubmitted(true);
+      setSubmissionMessage(
+        `Request ${booking.reference} sent to the ${booking.venue} venue manager. You will be notified on your dashboard once it is approved.`
+      );
+      onBooked?.();
+      loadAvailability();
+    } catch (error) {
+      setSubmissionMessage(error.message);
+      if (error.status === 409) loadAvailability();
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function startAnother() {
+    setSubmitted(false);
+    setSubmissionMessage('');
+    setSlot('');
+    setEventTitle('');
+    setDescription('');
   }
 
   // Desktop mouse drag controls
@@ -307,32 +321,67 @@ export default function BookingSection({ bookingRequest }) {
           </label>
 
           <label style={fieldStyle}>
-            Preferred date
+            Event date
 
             <input
               style={controlStyle}
               type="date"
-              min={new Date().toISOString().split('T')[0]}
+              min={localToday()}
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDate(e.target.value);
+                setSlot('');
+              }}
             />
           </label>
+        </div>
 
-          <label style={fieldStyle}>
-            Preferred time slot
-
-            <select
-              style={controlStyle}
-              value={slot}
-              onChange={(e) => setSlot(e.target.value)}
-            >
-              <option value="">Select a time slot</option>
-
-              {slots.map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
+        <div style={{ marginTop: 22 }}>
+          <p style={{ fontSize: 14, fontWeight: 650, color: '#26352b', margin: '0 0 10px' }}>
+            Time slot <span style={{ fontWeight: 400, color: '#62665e' }}>(each slot is 2 hours)</span>
+          </p>
+          {!date ? (
+            <p style={{ fontSize: 13, color: '#62665e', margin: 0 }}>Choose a date to see which slots are free.</p>
+          ) : availabilityError ? (
+            <p role="alert" style={{ fontSize: 13, color: '#a33e35', margin: 0 }}>{availabilityError}</p>
+          ) : !availability ? (
+            <p role="status" style={{ fontSize: 13, color: '#62665e', margin: 0 }}>Checking availability…</p>
+          ) : (
+            <div role="radiogroup" aria-label="Time slot" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(160px,1fr))', gap: 10 }}>
+              {availability.map((item) => {
+                const booked = item.status === 'booked';
+                const selected = slot === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={booked}
+                    onClick={() => setSlot(item.id)}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: selected ? '2px solid #173b2a' : '1px solid #c9c0ad',
+                      background: booked ? '#efe9dc' : selected ? '#e3efe6' : '#fffdf8',
+                      color: booked ? '#9a9486' : '#17251c',
+                      textAlign: 'left',
+                      cursor: booked ? 'not-allowed' : 'pointer',
+                      font: 'inherit',
+                    }}
+                  >
+                    <span style={{ display: 'block', fontWeight: 700, fontSize: 14, textDecoration: booked ? 'line-through' : 'none' }}>{item.label}</span>
+                    <span style={{ fontSize: 12, color: booked ? '#a33e35' : item.status === 'requested' ? '#8a5b12' : '#267243' }}>
+                      {booked ? 'Already booked' : item.status === 'requested' ? 'Requested by others · pending' : 'Available'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {date && availability && availability.every((item) => item.status === 'booked') && (
+            <p style={{ fontSize: 13, color: '#a33e35' }}>All slots on {formatDate(date)} are booked at {venue}. Please choose another date.</p>
+          )}
         </div>
 
         <div
@@ -362,7 +411,7 @@ export default function BookingSection({ bookingRequest }) {
 
           {venue === 'Aaram Baug' && ac && (
             <label style={{ ...fieldStyle, marginTop: 16 }}>
-              Additional AC hours after 10:30 PM
+              Additional AC hour
 
               <select
                 style={controlStyle}
@@ -374,14 +423,14 @@ export default function BookingSection({ bookingRequest }) {
               </select>
 
               <small>
-                Extension is subject to approval and cannot go beyond 11:30 PM.
+                AC beyond the booked slot, subject to venue manager approval.
               </small>
             </label>
           )}
 
           {venue === 'Jannatul Hussain' && ac && (
             <p style={{ fontSize: 13, color: '#62665e' }}>
-              AC beyond 2.5 hours: ?500 per additional hour. Final amount will
+              AC beyond 2.5 hours: &#8377;500 per additional hour. Final amount will
               be confirmed by the Jamaat Office.
             </p>
           )}
@@ -413,7 +462,8 @@ export default function BookingSection({ bookingRequest }) {
           </small>
         </div>
 
-        <div
+        <form
+          onSubmit={submitBooking}
           style={{
             marginTop: 22,
             padding: 20,
@@ -421,59 +471,109 @@ export default function BookingSection({ bookingRequest }) {
             borderRadius: 14,
           }}
         >
+          <h3 style={{ fontFamily: 'Fraunces, Georgia, serif', fontSize: 22, margin: '0 0 6px' }}>About your event</h3>
+          {user ? (
+            <p style={{ fontSize: 13, color: '#62665e', margin: '0 0 18px' }}>
+              Requesting as <strong>{user.name}</strong> ({user.email}). Updates will appear on <Link href="/dashboard">your dashboard</Link>.
+            </p>
+          ) : (
+            <p style={{ fontSize: 14, margin: '0 0 18px', padding: 12, borderRadius: 8, background: '#fbf6ea', color: '#6d5420' }}>
+              Please <Link href="/account?next=/events%23venue-booking">sign in</Link> or{' '}
+              <Link href="/account?mode=register&next=/events%23venue-booking">create an account</Link> to submit a booking request,
+              so we can notify you when it is approved.
+            </p>
+          )}
+
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))',
               gap: 16,
-              marginBottom: 20,
+              marginBottom: 16,
             }}
           >
             <label style={fieldStyle}>
-              Full name
+              Type of event
+              <select style={controlStyle} value={eventType} onChange={(e) => setEventType(e.target.value)}>
+                {EVENT_TYPES.map((item) => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+
+            <label style={fieldStyle}>
+              Event title
+              <input
+                style={controlStyle}
+                type="text"
+                required
+                minLength={3}
+                maxLength={120}
+                placeholder="e.g. Majlis-e-Aza in memory of …"
+                value={eventTitle}
+                onChange={(e) => setEventTitle(e.target.value)}
+              />
+            </label>
+
+            <label style={fieldStyle}>
+              Host / organiser name
               <input
                 style={controlStyle}
                 type="text"
                 autoComplete="name"
+                required
                 minLength={2}
                 maxLength={120}
-                required
-                value={applicantName}
-                onChange={(event) => setApplicantName(event.target.value)}
+                value={hostName}
+                onChange={(e) => setHostName(e.target.value)}
               />
             </label>
 
             <label style={fieldStyle}>
-              Email
-              <input
-                style={controlStyle}
-                type="email"
-                autoComplete="email"
-                maxLength={254}
-                required
-                value={applicantEmail}
-                onChange={(event) => setApplicantEmail(event.target.value)}
-              />
-            </label>
-
-            <label style={fieldStyle}>
-              Phone
+              Contact phone
               <input
                 style={controlStyle}
                 type="tel"
                 autoComplete="tel"
-                minLength={7}
-                maxLength={20}
+                required
                 pattern="[0-9+() .-]{7,20}"
                 title="Enter a phone number using digits and common phone punctuation."
-                required
-                value={applicantPhone}
-                onChange={(event) => setApplicantPhone(event.target.value)}
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+              />
+            </label>
+
+            <label style={fieldStyle}>
+              Expected guests (optional)
+              <input
+                style={controlStyle}
+                type="number"
+                min={1}
+                max={5000}
+                value={expectedGuests}
+                onChange={(e) => setExpectedGuests(e.target.value)}
               />
             </label>
           </div>
 
-          <form onSubmit={submitBooking}>
+          <label style={{ ...fieldStyle, marginBottom: 16 }}>
+            What is the event about? (optional)
+            <textarea
+              style={{ ...controlStyle, minHeight: 80, resize: 'vertical' }}
+              maxLength={1000}
+              placeholder="Speaker / Zakir, programme, any special arrangements…"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+
+          <div style={{ padding: 12, borderRadius: 8, background: '#f3efe4', fontSize: 14, marginBottom: 16 }}>
+            {date && slot ? (
+              <>Requesting <strong>{venue}</strong> · {facility} on <strong>{formatDate(date)}</strong>,{' '}
+                <strong>{TIME_SLOTS.find((item) => item.id === slot)?.label}</strong>. Hadiya: <strong>{money(total)}</strong> (payable to the venue manager after approval).</>
+            ) : (
+              <>Choose a date and a free time slot above to continue.</>
+            )}
+          </div>
+
           <label
             style={{
               display: 'flex',
@@ -502,38 +602,41 @@ export default function BookingSection({ bookingRequest }) {
             }}
           >
             {isJannatul
-              ? 'Jannatul Hussain booking timings and date availability must be confirmed by the Jamaat Office.'
-              : 'Aaram Baug offers afternoon and evening slots. Evening bookings are subject to Maghribain Namaz timing.'}{' '}
+              ? 'Jannatul Hussain requests are reviewed by the KSIJ office.'
+              : 'Aaram Baug requests are reviewed by the Aaram Baug venue manager. Evening bookings are subject to Maghribain Namaz timing.'}{' '}
             Mayyat bookings receive priority at both venues.
           </p>
 
-          <button
-            type="submit"
-            disabled={!memberConfirmed || !date || !slot || submitting || submitted}
-            style={{
-              ...buttonStyle,
-              opacity: !memberConfirmed || !date || !slot || submitting || submitted ? 0.5 : 1,
-              cursor:
-                !memberConfirmed || !date || !slot || submitting || submitted
-                  ? 'not-allowed'
-                  : 'default',
-            }}
-          >
-            {submitting ? 'Submitting request…' : submitted ? 'Request submitted' : 'Submit booking request'}
-          </button>
+          {submitted ? (
+            <button type="button" onClick={startAnother} style={{ ...buttonStyle, background: '#98752e', cursor: 'pointer' }}>
+              Request another slot
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!user || !memberConfirmed || !date || !slot || submitting}
+              style={{
+                ...buttonStyle,
+                opacity: !user || !memberConfirmed || !date || !slot || submitting ? 0.5 : 1,
+                cursor: !user || !memberConfirmed || !date || !slot || submitting ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {submitting ? 'Submitting request…' : 'Submit booking request'}
+            </button>
+          )}
 
           {submissionMessage && (
-            <p role={submitted ? 'status' : 'alert'} style={{ color: submitted ? '#267243' : '#a33e35', fontSize: 13 }}>
-              {submissionMessage}
+            <p role={submitted ? 'status' : 'alert'} style={{ color: submitted ? '#267243' : '#a33e35', fontSize: 14 }}>
+              {submissionMessage}{' '}
+              {submitted && <Link href="/dashboard">Go to my dashboard &#8594;</Link>}
             </p>
           )}
 
           <small style={{ display: 'block', marginTop: 9, color: '#777' }}>
-            Submitting sends your contact details and request to the Jamaat Office.
-            This is a request only, not a confirmed reservation.
+            This is a request, not a confirmed reservation. The venue manager will approve or reject it;
+            once approved, pay the Hadiya to the venue manager.
           </small>
-          </form>
-        </div>
+        </form>
       </div>
 
       {showTour && (
